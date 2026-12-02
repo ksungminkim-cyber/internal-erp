@@ -15,6 +15,8 @@ export async function POST(request) {
   const user = await getActor();
   if (!user) return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
 
+  if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ error: '엑셀 읽기 기능이 아직 켜지지 않았어요 (AI 키 미설정). 관리자에게 알려 주세요.' }, { status: 503 });
+
   let body = {};
   try { body = await request.json(); } catch { body = {}; }
   const text = typeof body.text === 'string' ? body.text : '';
