@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import { submitApproval, updateApproval } from '../actions';
@@ -9,6 +9,8 @@ import { formatCurrency } from '@/lib/format';
 import { safeMutate } from '@/lib/safeMutate';
 import { Plus, Trash2, X, ChevronDown, ChevronLeft } from 'lucide-react';
 import { getApproverCandidates, getApprovalDetail } from '@/lib/reads';
+import { useFeedback } from '@/context/FeedbackContext';
+import { sheetsToText, attachmentContentType, storageSafeName } from '@/lib/sheetText';
 
 // 카테고리 → 회계 분류 (kind) 자동 매핑
 const EXPENSE_CATEGORIES = [
@@ -44,6 +46,7 @@ export default function NewApprovalPage() {
   const prefill = searchParams.get('prefill') === '1'; // 발주 권장 카드에서 넘어온 초안
   const editId = searchParams.get('edit'); // 진행 중 기안 수정 모드
   const { user, profile, currentWorkplaceId, supabase } = useApp();
+  const { toast, confirmDialog } = useFeedback();
   const drafterIsExec = profile?.is_executive === true;
 
   const [title, setTitle] = useState('');
@@ -52,6 +55,11 @@ export default function NewApprovalPage() {
   const [approvers, setApprovers] = useState([]);
   const [coworkers, setCoworkers] = useState([]);
   const [files, setFiles] = useState([]);
+  const sheetInputRef = useRef(null);
+  const [sheetFile, setSheetFile] = useState(null);          // 「엑셀로 채우기」에 쓴 파일 — 첨부로 함께 올린다
+  const [sheetInfo, setSheetInfo] = useState(null);          // { name, title, count, statedTotal, note, truncated }
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetError, setSheetError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [revisionInfo, setRevisionInfo] = useState(null);
@@ -186,6 +194,47 @@ export default function NewApprovalPage() {
     });
   }
 
+  // 엑셀(.xlsx)을 읽어 제목·지출 항목을 채운다 (저장은 하지 않음 — 입력칸만 채우고 사람이 확인)
+  async function fillFromSheet(file) {
+    if (!file) return;
+    setSheetError(null);
+    if (/\.xls$/i.test(file.name)) return setSheetError('예전 엑셀 형식(.xls)은 읽지 못해요. 엑셀에서 「다른 이름으로 저장 → Excel 통합 문서(.xlsx)」로 저장한 뒤 올려 주세요.');
+    if (!/\.xlsx$/i.test(file.name)) return setSheetError('엑셀 파일(.xlsx)만 읽을 수 있어요.');
+    if (file.size > 10 * 1024 * 1024) return setSheetError('10MB 이하 파일만 올릴 수 있어요.');
+    const hasInput = items.some((it) => it.description.trim() || it.amount);
+    if (hasInput && !(await confirmDialog({ title: '엑셀 내용으로 바꾸기', message: '지금 입력한 지출 항목을 지우고 엑셀 내용으로 채울까요?', confirmLabel: '바꾸기' }))) return;
+
+    setSheetBusy(true);
+    try {
+      const { default: readExcelFile } = await import('read-excel-file/universal');
+      let sheets;
+      try { sheets = await readExcelFile(file); }
+      catch { setSheetError('엑셀 파일을 열지 못했어요. 암호가 걸려 있거나 손상된 파일일 수 있어요.'); return; }
+      const { text, truncated } = sheetsToText(sheets);
+      if (!text) { setSheetError('엑셀에 내용이 없어요.'); return; }
+
+      const res = await fetch('/api/approvals/sheet-draft', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, text, categories: EXPENSE_CATEGORIES.map((c) => c.value) }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.data) { setSheetError(json?.error ?? '엑셀 내용을 정리하지 못했어요. 잠시 후 다시 시도해 주세요.'); return; }
+      const draft = json.data;
+      if (draft.items.length === 0) { setSheetError('엑셀에서 금액이 적힌 구매 내역을 찾지 못했어요.'); return; }
+
+      setItems(draft.items.map((it) => ({ description: it.description, category: it.category, amount: String(it.amount), vendor: it.vendor, product_url: '' })));
+      // 제목은 비어 있거나, 앞서 엑셀로 채운 그대로일 때만 바꾼다 (직접 쓴 제목은 유지)
+      if ((!title.trim() || title === sheetInfo?.title) && draft.title) setTitle(draft.title);
+      setSheetFile(file);
+      setSheetInfo({ name: file.name, title: draft.title, count: draft.items.length, statedTotal: draft.statedTotal, note: draft.note, truncated });
+    } catch {
+      setSheetError('엑셀을 읽는 중 문제가 생겼어요. 다시 시도해 주세요.');
+    } finally {
+      setSheetBusy(false);
+    }
+  }
+
   async function submit(e) {
     e.preventDefault();
     setError(null);
@@ -201,11 +250,14 @@ export default function NewApprovalPage() {
     try {
       // 영수증 파일은 클라이언트에서 storage 업로드 후 경로만 서버액션에 전달
       const uploaded = [];
-      for (const f of files) {
-        const path = `${targetWorkplaceId}/${Date.now()}_${f.name}`;
-        const { error: upErr } = await safeMutate(supabase.storage.from('receipts').upload(path, f, { contentType: f.type }), 30000);
-        if (upErr) { console.warn('upload failed', upErr); continue; }
-        uploaded.push({ path, name: f.name, type: f.type, size: f.size });
+      const failed = [];
+      for (const [i, f] of (sheetFile ? [sheetFile, ...files] : files).entries()) {
+        const type = attachmentContentType(f);
+        // 저장 경로에는 한글을 쓸 수 없어 영문·숫자 이름으로 올리고, 원래 파일명은 name 으로 남긴다
+        const path = `${targetWorkplaceId}/${Date.now()}_${i}_${storageSafeName(f.name)}`;
+        const { error: upErr } = await safeMutate(supabase.storage.from('receipts').upload(path, f, { contentType: type }), 30000);
+        if (upErr) { console.warn('upload failed', upErr); failed.push(f.name); continue; }
+        uploaded.push({ path, name: f.name, type, size: f.size });
       }
 
       // 결재 본문·항목·결재선·첨부는 서버액션(서비스롤)으로 일괄 생성 (수정 모드면 같은 기안을 갱신)
@@ -240,6 +292,7 @@ export default function NewApprovalPage() {
         revisionCount: revisionInfo?.count ?? 0,
       });
       if (res?.error && !res.requestId) { setError(res.error); return; }
+      if (failed.length) toast(`첨부 파일 ${failed.length}개를 올리지 못했어요: ${failed.join(', ')}`, 'error', { duration: 8000 });
 
       router.replace(`/approvals/${res.requestId}`);
     } catch (err) {
@@ -273,6 +326,44 @@ export default function NewApprovalPage() {
             {editInfo.editCount > 0 && ` (지금까지 ${editInfo.editCount}회 수정됨)`}
           </div>
         )}
+        <section className="card">
+          <h2 className="h3" style={{ marginBottom: 4 }}>엑셀로 채우기 (선택)</h2>
+          <p className="text-muted" style={{ fontSize: 13, marginBottom: 12, lineHeight: 1.5 }}>
+            발주서·견적서·거래명세서 엑셀(.xlsx)을 고르면 내용을 읽어 제목과 지출 항목을 채워요. 파일은 첨부로 함께 올라갑니다.
+          </p>
+          <input
+            ref={sheetInputRef}
+            type="file"
+            hidden
+            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; fillFromSheet(f); }}
+          />
+          <button type="button" className="btn btn-soft btn-sm" disabled={sheetBusy} onClick={() => sheetInputRef.current?.click()}>
+            {sheetBusy ? '엑셀 읽는 중…' : sheetInfo ? '다른 엑셀 고르기' : '엑셀 파일 고르기'}
+          </button>
+          {sheetInfo && (
+            <div style={{ marginTop: 12, padding: 12, background: 'var(--surface-soft)', borderRadius: 12, fontSize: 13, lineHeight: 1.5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontWeight: 700, flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{sheetInfo.name}</span>
+                <button type="button" className="btn btn-ghost btn-icon" aria-label="엑셀 첨부 빼기" onClick={() => { setSheetFile(null); setSheetInfo(null); }}>
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="text-muted" style={{ fontSize: 12 }}>항목 {sheetInfo.count}개를 채웠어요. 금액과 분류를 확인한 뒤 올려 주세요.</div>
+              {sheetInfo.statedTotal > 0 && Math.round(total) !== sheetInfo.statedTotal && (
+                <div style={{ marginTop: 6, color: 'var(--warning)', fontWeight: 600 }}>
+                  엑셀에 적힌 합계 {formatCurrency(sheetInfo.statedTotal)}원과 지금 항목 합계 {formatCurrency(total)}원이 달라요.
+                </div>
+              )}
+              {sheetInfo.truncated && (
+                <div style={{ marginTop: 6, color: 'var(--warning)', fontWeight: 600 }}>내용이 많아 앞부분만 읽었어요. 빠진 항목이 없는지 확인해 주세요.</div>
+              )}
+              {sheetInfo.note && <div className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>참고: {sheetInfo.note}</div>}
+            </div>
+          )}
+          {sheetError && <div style={{ marginTop: 10, color: 'var(--danger)', fontSize: 13, fontWeight: 600, lineHeight: 1.5 }}>{sheetError}</div>}
+        </section>
+
         <section className="card">
           <label className="label">제목</label>
           <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예) 5월 4주차 식자재 발주" required />
@@ -466,7 +557,7 @@ export default function NewApprovalPage() {
           <input
             type="file"
             multiple
-            accept="image/*,application/pdf"
+            accept="image/*,application/pdf,.xlsx,.xls"
             onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
             style={{ fontSize: 13 }}
           />
