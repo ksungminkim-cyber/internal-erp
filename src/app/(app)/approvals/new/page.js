@@ -10,7 +10,8 @@ import { safeMutate } from '@/lib/safeMutate';
 import { Plus, Trash2, X, ChevronDown, ChevronLeft } from 'lucide-react';
 import { getApproverCandidates, getApprovalDetail } from '@/lib/reads';
 import { useFeedback } from '@/context/FeedbackContext';
-import { sheetsToText, attachmentContentType, storageSafeName } from '@/lib/sheetText';
+import { draftFromSheets } from '@/lib/sheetDraft';
+import { attachmentContentType, storageSafeName } from '@/lib/attachmentFile';
 
 // 카테고리 → 회계 분류 (kind) 자동 매핑
 const EXPENSE_CATEGORIES = [
@@ -201,33 +202,23 @@ export default function NewApprovalPage() {
     if (/\.xls$/i.test(file.name)) return setSheetError('예전 엑셀 형식(.xls)은 읽지 못해요. 엑셀에서 「다른 이름으로 저장 → Excel 통합 문서(.xlsx)」로 저장한 뒤 올려 주세요.');
     if (!/\.xlsx$/i.test(file.name)) return setSheetError('엑셀 파일(.xlsx)만 읽을 수 있어요.');
     if (file.size > 10 * 1024 * 1024) return setSheetError('10MB 이하 파일만 올릴 수 있어요.');
-    const hasInput = items.some((it) => it.description.trim() || it.amount);
-    if (hasInput && !(await confirmDialog({ title: '엑셀 내용으로 바꾸기', message: '지금 입력한 지출 항목을 지우고 엑셀 내용으로 채울까요?', confirmLabel: '바꾸기' }))) return;
-
     setSheetBusy(true);
     try {
       const { default: readExcelFile } = await import('read-excel-file/universal');
       let sheets;
       try { sheets = await readExcelFile(file); }
       catch { setSheetError('엑셀 파일을 열지 못했어요. 암호가 걸려 있거나 손상된 파일일 수 있어요.'); return; }
-      const { text, truncated } = sheetsToText(sheets);
-      if (!text) { setSheetError('엑셀에 내용이 없어요.'); return; }
-
-      const res = await fetch('/api/approvals/sheet-draft', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ fileName: file.name, text, categories: EXPENSE_CATEGORIES.map((c) => c.value) }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.data) { setSheetError(json?.error ?? '엑셀 내용을 정리하지 못했어요. 잠시 후 다시 시도해 주세요.'); return; }
-      const draft = json.data;
-      if (draft.items.length === 0) { setSheetError('엑셀에서 금액이 적힌 구매 내역을 찾지 못했어요.'); return; }
+      const draft = draftFromSheets({ fileName: file.name, sheets, categories: EXPENSE_CATEGORIES.map((c) => c.value) });
+      if (draft.items.length === 0) { setSheetError('엑셀에서 품목·금액 표를 찾지 못했어요. 「품목」·「금액」 같은 제목 줄이 있는 표만 읽을 수 있어요. 파일은 아래 「영수증 첨부」로 올릴 수 있습니다.'); return; }
+      // 읽을 표가 있을 때만, 이미 입력한 항목을 바꿔도 되는지 묻는다
+      const hasInput = items.some((it) => it.description.trim() || it.amount);
+      if (hasInput && !(await confirmDialog({ title: '엑셀 내용으로 바꾸기', message: '지금 입력한 지출 항목을 지우고 엑셀 내용으로 채울까요?', confirmLabel: '바꾸기' }))) return;
 
       setItems(draft.items.map((it) => ({ description: it.description, category: it.category, amount: String(it.amount), vendor: it.vendor, product_url: '' })));
       // 제목은 비어 있거나, 앞서 엑셀로 채운 그대로일 때만 바꾼다 (직접 쓴 제목은 유지)
       if ((!title.trim() || title === sheetInfo?.title) && draft.title) setTitle(draft.title);
       setSheetFile(file);
-      setSheetInfo({ name: file.name, title: draft.title, count: draft.items.length, statedTotal: draft.statedTotal, note: draft.note, truncated });
+      setSheetInfo({ name: file.name, title: draft.title, count: draft.items.length, statedTotal: draft.statedTotal, note: draft.note, truncated: draft.truncated });
     } catch {
       setSheetError('엑셀을 읽는 중 문제가 생겼어요. 다시 시도해 주세요.');
     } finally {
@@ -329,7 +320,7 @@ export default function NewApprovalPage() {
         <section className="card">
           <h2 className="h3" style={{ marginBottom: 4 }}>엑셀로 채우기 (선택)</h2>
           <p className="text-muted" style={{ fontSize: 13, marginBottom: 12, lineHeight: 1.5 }}>
-            발주서·견적서·거래명세서 엑셀(.xlsx)을 고르면 내용을 읽어 제목과 지출 항목을 채워요. 파일은 첨부로 함께 올라갑니다.
+            발주서·견적서·거래명세서 엑셀(.xlsx)을 고르면 품목·금액 표를 읽어 제목과 지출 항목을 채워요. 파일은 첨부로 함께 올라갑니다.
           </p>
           <input
             ref={sheetInputRef}
@@ -356,7 +347,7 @@ export default function NewApprovalPage() {
                 </div>
               )}
               {sheetInfo.truncated && (
-                <div style={{ marginTop: 6, color: 'var(--warning)', fontWeight: 600 }}>내용이 많아 앞부분만 읽었어요. 빠진 항목이 없는지 확인해 주세요.</div>
+                <div style={{ marginTop: 6, color: 'var(--warning)', fontWeight: 600 }}>항목이 100개를 넘어 앞의 100개만 채웠어요. 나머지는 직접 추가해 주세요.</div>
               )}
               {sheetInfo.note && <div className="text-muted" style={{ fontSize: 12, marginTop: 6 }}>참고: {sheetInfo.note}</div>}
             </div>
