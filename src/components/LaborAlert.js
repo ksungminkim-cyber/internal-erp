@@ -1,7 +1,7 @@
 'use client';
 
 // 인건비 경고 — 이번 달(또는 근무표가 들어온 다음 달) 인건비가 매출의 상한(40%)을 넘을 것 같으면 홈에서 한 번 띄운다.
-// 본사(임원·super_admin 포함)만. 시급·인건비가 드러나므로 매장 직원에게는 조회도 하지 않는다.
+// 본사 소속에게만 (사장님 지정 — 임원·super_admin 이라도 본사 소속이 아니면 띄우지 않는다). 시급·인건비가 드러나므로 그 밖에는 조회도 하지 않는다.
 // 계산은 인력 배치 진단과 같은 자료(getStaffingData)로 브라우저에서 한다 — src/lib/laborOutlook.js
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -136,8 +136,8 @@ function Outlook({ store, dx, m }) {
 }
 
 export default function LaborAlert() {
-  const { profile, memberships } = useApp();
-  const canView = profile?.is_super_admin === true || profile?.is_executive === true || memberships.some((m) => m.workplaces?.name === '본사');
+  const { memberships } = useApp();
+  const canView = memberships.some((m) => m.workplaces?.name === '본사');
   const stores = useMemo(() => memberships.filter((m) => m.workplaces?.name && m.workplaces.name !== '본사').map((m) => ({ id: m.workplace_id, name: m.workplaces.name })), [memberships]);
   const [alerts, setAlerts] = useState([]);
   const welcomeOpen = useSyncExternalStore(subscribeWelcome, isWelcomeOpen, () => false);
