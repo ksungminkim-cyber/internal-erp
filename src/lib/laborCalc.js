@@ -43,7 +43,8 @@ export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true, peri
 
   // 개근 판정: 취소되지 않은 시프트 날짜에 출근(세션 시작)이 없으면 결근 → 해당 주 주휴 제외
   // 아직 시작하지 않은(미래) 시프트는 결근이 아님 — 진행 중인 달을 조회할 때 남은 시프트가 결근으로 잡히지 않도록
-  const attendedDays = new Set(sessions.map((s) => ymd(s.start)));
+  // 날짜·주는 출근 시각으로 정한다 — 자정 넘어 휴게를 써도 뒤 구간이 다음 날 근무로 넘어가지 않게
+  const attendedDays = new Set(sessions.map((s) => ymd(s.clockIn)));
   const absentWeeks = new Set();
   let absentDays = 0;
   const nowMs = Date.now();
@@ -63,15 +64,15 @@ export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true, peri
 
   for (const s of sessions) {
     const mins = Math.max(0, Math.floor((s.end - s.start) / 60000));
-    wholeDailyMins[ymd(s.start)] = (wholeDailyMins[ymd(s.start)] ?? 0) + mins;
-    wholeWeeklyMins[weekKey(s.start)] = (wholeWeeklyMins[weekKey(s.start)] ?? 0) + mins;
+    const dKey = ymd(s.clockIn);
+    const wKey = weekKey(s.clockIn);
+    wholeDailyMins[dKey] = (wholeDailyMins[dKey] ?? 0) + mins;
+    wholeWeeklyMins[wKey] = (wholeWeeklyMins[wKey] ?? 0) + mins;
     if (!inPeriod(s.clockIn)) continue; // 기본급·야간·연장은 이 기간에 출근한 근무만
     baseMins += mins;
     nightMins += nightMinutesIn(s.start, s.end);
 
-    const dKey = ymd(s.start);
     dailyMins[dKey] = (dailyMins[dKey] ?? 0) + mins;
-    const wKey = weekKey(s.start);
     weeklyMins[wKey] = (weeklyMins[wKey] ?? 0) + mins;
   }
 
@@ -221,17 +222,18 @@ export function formatMinutes(mins) {
  * 조회 기간 [startISO, endISO) 안에 출근(clock_in)한 세션의 로그만 남긴다.
  * 월 경계를 넘는 야간 근무(31일 22시 출근 → 1일 02시 퇴근)가 출근한 달에
  * 온전히 귀속되도록, 앞뒤로 넓게 조회한 로그를 여기서 잘라낸다.
+ * 여러 직원의 기록이 섞여 있어도 되도록 직원(user_id)별로 판단한다.
  */
 export function sliceSessionLogs(logs, startISO, endISO) {
   const s = new Date(startISO).getTime();
   const e = new Date(endISO).getTime();
-  let keep = false;
+  const keep = new Map();
   return (logs ?? []).filter((l) => {
     if (l.event_type === 'clock_in') {
       const t = new Date(l.event_at).getTime();
-      keep = t >= s && t < e;
+      keep.set(l.user_id, t >= s && t < e);
     }
-    return keep;
+    return keep.get(l.user_id) === true;
   });
 }
 
@@ -261,7 +263,7 @@ export function calcLaborBreakdown(logs, profiles, { shifts = [], premiums = tru
     const name = wageMap.get(uid)?.name ?? '—';
     const calc = calcLabor(userLogs, wage, { shifts: shiftsByUser[uid] ?? [], premiums, period });
     // 월 시작 전 기록만 있고 이 달에 받을 것이 없는 사람은 목록에서 뺀다
-    if (period && calc.totalLabor === 0 && !userLogs.some((l) => new Date(l.event_at) >= new Date(period.start))) continue;
+    if (period && calc.totalLabor === 0 && !userLogs.some((l) => l.event_type === 'clock_in' && new Date(l.event_at) >= new Date(period.start))) continue;
     totalLabor += calc.totalLabor;
     breakdown.push({
       user_id: uid,
