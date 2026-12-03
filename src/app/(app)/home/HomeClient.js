@@ -11,6 +11,7 @@ import TrendPicksCard from '@/components/TrendPicksCard';
 import TodayTodoCard from '@/components/TodayTodoCard';
 import PushSetupCard from '@/components/PushSetupCard';
 import StoreOverview from '@/components/StoreOverview';
+import LaborAlert from '@/components/LaborAlert';
 import { todayKey, ymd } from '@/lib/date';
 import { countInbox } from '@/lib/hqView';
 import {
@@ -276,6 +277,8 @@ export default function HomeClient({
   return (
     <>
       <PageHeader title={`${greeting},`} subtitle={`${profile?.name ?? ''}님 · ${today}`} large />
+      {/* 인건비가 매출의 40%를 넘을 것 같을 때 — 본사에게만, 하루 한 번 */}
+      <LaborAlert />
 
       <main className="fade-in page-main" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* 새해 인사 — 새해 시즌 테마 기간(1/1~1/15)에만 보인다. 모양은 globals.css 의 .season-greeting */}
