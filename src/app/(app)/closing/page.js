@@ -147,6 +147,7 @@ export default function ClosingPage() {
     const { breakdown: laborBreakdown, totalLabor } = calcLaborBreakdown(attendance.data, profilesData.data, {
       shifts: src.shifts,
       premiums: !src.premiumExempt,
+      period: { start: start.toISOString(), end: end.toISOString() },
     });
 
     const netProfit = totalRevenue - totalLabor - totalExpense;
@@ -360,8 +361,8 @@ export default function ClosingPage() {
                 <h2 className="h3">직원별 인건비</h2>
                 <span className="text-muted" style={{ fontSize: 11 }}>
                   {data.premiumExempt
-                    ? '5인 미만 사업장 — 연장·야간 가산 미적용 / 주휴(주 15h 이상 + 개근)'
-                    : '근로기준법 — 야간(22~06시) +50% / 연장(일 8h·주 40h 초과) +50% / 주휴(주 15h 이상 + 개근)'}
+                    ? '5인 미만 사업장 — 연장·야간 가산 미적용 / 주휴(주 15h 이상 + 개근, 월에 걸친 주는 끝나는 달에)'
+                    : '근로기준법 — 야간(22~06시) +50% / 연장(일 8h·주 40h 초과) +50% / 주휴(주 15h 이상 + 개근, 월에 걸친 주는 끝나는 달에)'}
                 </span>
               </div>
               {data.laborBreakdown.length === 0 ? (

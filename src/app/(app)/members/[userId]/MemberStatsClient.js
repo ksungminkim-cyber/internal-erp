@@ -16,16 +16,17 @@ function dateLabel(dateStr) {
 }
 
 export default function MemberStatsClient({
-  target, year, month, logs, shifts, premiumExempt = false, wageHistory, memberships, isMe,
+  target, year, month, logs, shifts, laborLogs, laborShifts, laborPeriod, premiumExempt = false, wageHistory, memberships, isMe,
 }) {
   const router = useRouter();
   const [tab, setTab] = useState('overview');
 
   // 인건비 계산 — 시프트 개근 판정, 5인 미만 사업장은 연장·야간 가산 제외 (월 마감과 동일 기준)
   const laborSummary = useMemo(() => {
-    if (!logs?.length) return null;
-    return calcLabor(logs, Number(target.hourly_wage ?? 0), { shifts, premiums: !premiumExempt });
-  }, [logs, shifts, premiumExempt, target.hourly_wage]);
+    // laborLogs·laborShifts 는 월 시작 6일 전부터 — 월초에 걸친 주의 주휴를 주 전체로 계산
+    if (!laborLogs?.length) return null;
+    return calcLabor(laborLogs, Number(target.hourly_wage ?? 0), { shifts: laborShifts, premiums: !premiumExempt, period: laborPeriod });
+  }, [laborLogs, laborShifts, laborPeriod, premiumExempt, target.hourly_wage]);
 
   // 시프트 vs 근태 비교
   const shiftCheck = useMemo(() => {

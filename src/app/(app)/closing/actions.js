@@ -3,7 +3,7 @@
 import { getServiceClient, getActor, loadActorPerms, friendlyDbError } from '@/lib/server/guard';
 import { formatCurrency } from '@/lib/format';
 import { kstDateKey } from '@/lib/date';
-import { sliceSessionLogs } from '@/lib/laborCalc';
+import { sliceSessionLogs, laborLeadStartISO } from '@/lib/laborCalc';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -27,8 +27,11 @@ export async function getClosingSourceData(workplaceId, startISO, endISO) {
   // sales_date는 date 컬럼 — ISO(UTC)를 그대로 자르면 KST 기준 하루가 밀림 (전월 말일 포함·당월 말일 누락)
   const startDate = kstDateKey(startISO);
   const endDate = kstDateKey(endISO);
+  // 월초에 걸친 주의 주휴를 주 전체로 계산하도록 근태·시프트는 월 시작 6일 전부터 가져온다
+  // (화면은 calcLaborBreakdown 에 period 를 넘겨, 기본급·야간·연장은 그 달 근무만 센다)
+  const leadISO = laborLeadStartISO(startISO);
   // 월 경계를 넘는 야간 세션까지 잡기 위해 앞뒤 하루씩 넓게 조회 후 출근 시각 기준으로 잘라냄
-  const attFrom = new Date(new Date(startISO).getTime() - DAY_MS).toISOString();
+  const attFrom = new Date(new Date(leadISO).getTime() - DAY_MS).toISOString();
   const attTo = new Date(new Date(endISO).getTime() + DAY_MS).toISOString();
 
   const [sales, expenses, attendance, profiles, wageChanges, shifts, workplace] = await Promise.all([
@@ -64,7 +67,7 @@ export async function getClosingSourceData(workplaceId, startISO, endISO) {
       .select('user_id, start_at, status')
       .eq('workplace_id', workplaceId)
       .neq('status', 'cancelled')
-      .gte('start_at', startISO)
+      .gte('start_at', leadISO)
       .lt('start_at', endISO),
     // 5인 미만 사업장(연장·야간 가산 면제) 플래그 — 마이그레이션 36 미적용 시 컬럼 없음 → false 취급
     svc.from('workplaces').select('labor_premium_exempt').eq('id', workplaceId).maybeSingle(),
@@ -82,7 +85,7 @@ export async function getClosingSourceData(workplaceId, startISO, endISO) {
   return {
     sales: sales.data ?? [],
     expenses: expenses.data ?? [],
-    attendance: sliceSessionLogs(attendance.data ?? [], startISO, endISO),
+    attendance: sliceSessionLogs(attendance.data ?? [], leadISO, endISO),
     profiles: profileRows,
     shifts: shifts.data ?? [],
     premiumExempt: workplace.data?.labor_premium_exempt === true,

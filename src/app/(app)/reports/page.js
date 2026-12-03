@@ -123,6 +123,7 @@ export default function ReportsPage() {
     const { breakdown: userHours, totalLabor } = calcLaborBreakdown(src.attendance, src.profiles, {
       shifts: src.shifts,
       premiums: !src.premiumExempt,
+      period: { start: start.toISOString(), end: end.toISOString() },
     });
     const totalMinutes = userHours.reduce((s, u) => s + u.minutes, 0);
     const laborVisible = src.laborVisible === true;
@@ -300,7 +301,7 @@ export default function ReportsPage() {
                   />
                 </div>
                 <p className="text-muted" style={{ fontSize: 11, marginTop: 10, lineHeight: 1.5 }}>
-                  인건비 = 출퇴근 기록 × 시급 (휴게 차감 · 주휴 주 15h 이상 + 시프트 개근
+                  인건비 = 출퇴근 기록 × 시급 (휴게 차감 · 주휴 주 15h 이상 + 시프트 개근, 월에 걸친 주는 주가 끝나는 달에
                   {data.premiumExempt ? ' · 5인 미만 사업장이라 연장·야간 가산 미적용' : ' · 야간 22~06시 +50% · 연장 일 8h/주 40h 초과 +50%'}). 지출 = 이 달에 올린 승인 지출결의서.
                   {data.pendingExpense.count > 0 && ` 승인 대기 ${data.pendingExpense.count}건 ${formatCurrency(data.pendingExpense.amount)}원은 미반영.`}
                   {' '}확정 수치는 월 마감에서 확인.
