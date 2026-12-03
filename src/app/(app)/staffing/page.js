@@ -5,35 +5,17 @@ import { useRouter } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import PageHeader from '@/components/PageHeader';
 import { formatCurrency } from '@/lib/format';
-import { calcLabor } from '@/lib/laborCalc';
-import { staffByDateHour, buildStaffing, shiftsToLogs, monthSalesForecast, groupRecs, coveredDates } from '@/lib/staffing';
+import { groupRecs } from '@/lib/staffing';
+import { buildDiagnosis, MIN_WEEKS, LABOR_CEILING } from '@/lib/laborOutlook';
+import { DOW, DOW_ORDER, pct, man, staffTxt, daysLabel } from '@/lib/staffingText';
 import { getStaffingData } from '@/lib/reads';
 import { ChevronLeft, ChevronRight, Shield, Users, CalendarRange } from 'lucide-react';
 
-const DOW = ['일', '월', '화', '수', '목', '금', '토'];
-const DOW_ORDER = [1, 2, 3, 4, 5, 6, 0]; // 월 → 일
 const WEEKS_PER_MONTH = 52 / 12;
-const MIN_WEEKS = 3; // 근무표가 있는 주가 이보다 적으면 진단하지 않는다
 const LIST_LIMIT = 5; // 조정 제안은 종류별로 이만큼만 먼저 보여준다
 const TEXT = { over: '#00876c', under: '#c2410c', danger: '#c52f3e' }; // 옅은 배경 위에서 읽히는 글자색
 
-const pct = (r) => (r == null ? '—' : `${(r * 100).toFixed(1)}%`);
-const man = (n) => `${formatCurrency(Math.round(n / 10000))}만원`;
-const staffTxt = (n) => { const v = Math.round(n * 10) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const md = (key) => `${Number(key.slice(5, 7))}/${Number(key.slice(8, 10))}`;
-
-// 요일 묶음을 짧게: 매일·평일·주말, 사흘 이상 이어지면 "월~목"
-function daysLabel(days) {
-  const pos = DOW_ORDER.map((d, i) => (days.includes(d) ? i : -1)).filter((i) => i >= 0);
-  const k = pos.join('');
-  if (k === '0123456') return '매일';
-  if (k === '01234') return '평일';
-  if (k === '56') return '주말';
-  const name = (i) => DOW[DOW_ORDER[i]];
-  const runs = [];
-  for (const i of pos) { const last = runs[runs.length - 1]; if (last && last[1] === i - 1) last[1] = i; else runs.push([i, i]); }
-  return runs.map(([a, b]) => (a === b ? name(a) : b - a >= 2 ? `${name(a)}~${name(b)}` : `${name(a)}·${name(b)}`)).join('·');
-}
 
 function Step({ label, value, color, sub }) {
   return (
@@ -71,18 +53,6 @@ function RecGroup({ kind, title, groups, expanded }) {
   );
 }
 
-// 한 사람의 시프트 묶음 → 주휴·야간·연장 포함 인건비 (브라우저 = KST 기준)
-function laborOf(shifts, wageOf, premiums) {
-  const byUser = new Map();
-  for (const s of shifts) { if (!byUser.has(s.user_id)) byUser.set(s.user_id, []); byUser.get(s.user_id).push(s); }
-  let total = 0, base = 0;
-  for (const [uid, list] of byUser) {
-    const r = calcLabor(shiftsToLogs(list), wageOf(uid), { premiums });
-    total += r.totalLabor; base += r.baseCost;
-  }
-  return { total, base };
-}
-
 export default function StaffingPage() {
   const router = useRouter();
   const { profile, memberships, currentWorkplaceId } = useApp();
@@ -107,36 +77,8 @@ export default function StaffingPage() {
   const loading = res.key !== wpId;
   const D = loading ? null : res.data;
 
-  const calc = useMemo(() => {
-    if (!D) return null;
-    const wageOf = (u) => D.wages[u] ?? 0;
-    const premiums = !D.premiumExempt;
-    const demand = new Map(D.demand.map(([d, h, sales, orders, items]) => [`${d}|${h}`, { sales, orders, items }]));
-    const allPeriodShifts = D.shifts.filter((s) => s.start_at >= D.periodFrom && s.start_at < D.periodTo && s.status !== 'cancelled');
-    // 근무표가 들어 있는 주만 분석 (빈 주가 섞이면 "0명 배치"로 평균돼 왜곡됨)
-    const cover = coveredDates(D.dates, allPeriodShifts);
-    if (cover.weeksCovered < MIN_WEEKS) return { insufficient: true, cover };
-    const used = new Set(cover.dates);
-    const kstKey = (iso) => new Date(new Date(iso).getTime() + 9 * 3600e3).toISOString().slice(0, 10);
-    const periodShifts = allPeriodShifts.filter((s) => used.has(kstKey(s.start_at)));
-    const pl = laborOf(periodShifts, wageOf, premiums);
-    const loadFactor = pl.base > 0 ? pl.total / pl.base : 1; // 기본급 → 주휴·가산 포함 배수
-    const r = buildStaffing({ demand, staff: staffByDateHour(periodShifts, wageOf), dates: cover.dates, rules: D.rules, loadFactor });
-
-    // 이번 달·다음 달 예상: 근무표가 들어와 있으면 그 근무표로, 없으면 최근 패턴 그대로 간다고 가정
-    const now = new Date();
-    const months = [0, 1].map((off) => {
-      const first = new Date(now.getFullYear(), now.getMonth() + off, 1), next = new Date(now.getFullYear(), now.getMonth() + off + 1, 1);
-      const days = Math.round((next - first) / 86400e3);
-      const ms = D.shifts.filter((s) => { const t = new Date(s.start_at); return t >= first && t < next && s.status !== 'cancelled'; });
-      const sales = monthSalesForecast(r.byDow, first.getFullYear(), first.getMonth());
-      const scheduled = ms.length > 0;
-      const labor = scheduled ? laborOf(ms, wageOf, premiums).total : r.summary.weeklyLabor * (days / 7);
-      const trimmed = labor - r.summary.weeklySaving * (days / 7);
-      return { label: `${first.getMonth() + 1}월`, scheduled, shiftCount: ms.length, sales, labor, ratio: sales > 0 ? labor / sales : null, trimmed, trimmedRatio: sales > 0 ? trimmed / sales : null };
-    });
-    return { r, loadFactor, months, cover };
-  }, [D]);
+  // 시간대 진단(최근 8주) + 이번 달·다음 달 전망 — 주휴·야간 계산이 현지 시각을 쓰므로 브라우저(KST)에서 계산한다
+  const calc = useMemo(() => (D ? buildDiagnosis(D) : null), [D]);
 
   const back = <button onClick={() => router.back()} className="btn btn-ghost btn-icon" aria-label="뒤로"><ChevronLeft size={20} /></button>;
   if (!canView) {
@@ -295,20 +237,24 @@ export default function StaffingPage() {
 
               {/* 예상 인건비 */}
               <section className="card">
-                <h2 className="h3">예상 인건비</h2>
+                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+                  <h2 className="h3">예상 인건비</h2>
+                  <span className="text-muted" style={{ fontSize: 12 }}>상한 {pct(LABOR_CEILING)}</span>
+                </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, marginTop: 14 }}>
                   {calc.months.map((m) => (
                     <div key={m.label} style={{ padding: 14, borderRadius: 12, background: 'var(--surface-soft)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                         <strong style={{ fontSize: 14 }}>{m.label}</strong>
-                        <span className="tag" style={{ fontSize: 10, background: 'var(--surface)' }}>{m.scheduled ? '근무표 기준' : '최근 패턴 가정'}</span>
+                        <span className="tag" style={{ fontSize: 10, background: 'var(--surface)' }}>{m.unscheduledDays === 0 ? '근무표 기준' : m.planned.length > 0 ? `근무표 + 평균 ${m.unscheduledDays}일` : '최근 패턴 가정'}</span>
                       </div>
-                      <div className="num" style={{ fontSize: 24, fontWeight: 800, marginTop: 6, color: m.ratio != null && m.ratio > S.targetRatio ? TEXT.danger : 'var(--text)' }}>{pct(m.ratio)}</div>
-                      <div className="text-secondary num" style={{ fontSize: 12, lineHeight: 1.6 }}>인건비 {man(m.labor)}<br />매출 {man(m.sales)}</div>
-                      {S.weeklySaving > 0 && <div className="num" style={{ fontSize: 12, fontWeight: 700, marginTop: 6, color: TEXT.over }}>겹침 줄이면 {pct(m.trimmedRatio)}</div>}
+                      <div className="num" style={{ fontSize: 24, fontWeight: 800, marginTop: 6, color: m.ratio != null && m.ratio > m.ceiling ? TEXT.danger : 'var(--text)' }}>{pct(m.ratio)}</div>
+                      <div className="text-secondary num" style={{ fontSize: 12, lineHeight: 1.6 }}>인건비 {man(m.labor.total)}<br />매출 {man(m.sales.total)}{m.sales.actual > 0 ? ` (지금까지 ${man(m.sales.actual)})` : ''}</div>
+                      {m.saving > 0 && <div className="num" style={{ fontSize: 12, fontWeight: 700, marginTop: 6, color: TEXT.over }}>겹침 줄이면 {pct(m.trimmedRatio)}</div>}
                     </div>
                   ))}
                 </div>
+                {calc.assumedWageUsers > 0 && <p className="text-muted" style={{ fontSize: 12, marginTop: 10 }}>시급이 입력되지 않은 {calc.assumedWageUsers}명은 최저시급으로 계산했어요. 직원관리에서 시급을 넣어 주세요.</p>}
               </section>
             </div>
 
@@ -319,7 +265,7 @@ export default function StaffingPage() {
                 <li>1명 처리량은 바빴던 시간대(상위 10%)의 1인당 주문량이에요. 낮 {staffTxt(r.capacity.day)}잔, 바 {staffTxt(r.capacity.bar)}잔/시간.</li>
                 <li>권장 인원은 바쁜 주 주문량 ÷ 1명 처리량(올림). 최소 낮 {D.rules.dayFloor}명·바 {D.rules.barFloor}명, 평소 세우는 최대 인원 이내입니다.</li>
                 <li>인건비는 근무표 × 시급에 주휴{D.premiumExempt ? '' : '·야간·연장'}을 더한 추정치(기본급의 {calc.loadFactor.toFixed(2)}배)라 실제 급여와 다를 수 있어요.</li>
-                <li>예상 매출은 요일별 평균 × 그 달의 요일 수. 근무표를 넣거나 고치면 다시 계산됩니다.</li>
+                <li>예상 매출은 지난 날의 실제 매출 + 남은 날의 요일별 평균(최근 8주). 예상 인건비는 그 달 근무표대로 일했을 때의 금액이라, 근무표를 넣거나 고치면 다시 계산됩니다.</li>
                 <li>청소·준비처럼 주문에 안 잡히는 일과 방문객 수는 반영되지 않았어요. 최종 판단은 현장 사정과 함께 해 주세요.</li>
               </ul>
             </details>

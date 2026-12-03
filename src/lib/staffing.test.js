@@ -1,7 +1,7 @@
 // src/lib/staffing.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { percentile, spreadOrder, demandByDateHour, staffByDateHour, buildStaffing, shiftsToLogs, monthSalesForecast, groupRecs, coveredDates, DEFAULT_RULES } from './staffing.js';
+import { percentile, spreadOrder, demandByDateHour, staffByDateHour, buildStaffing, shiftsToLogs, groupRecs, coveredDates, DEFAULT_RULES } from './staffing.js';
 
 const K = (d, h) => `${d}|${h}`;
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≈ ${b}`);
@@ -121,13 +121,6 @@ test('shiftsToLogs: 시프트를 출퇴근 기록 형태로 (인건비 계산기
     { event_type: 'clock_in', event_at: '2026-11-09T00:00:00Z' }, { event_type: 'clock_out', event_at: '2026-11-09T05:00:00Z' },
     { event_type: 'clock_in', event_at: '2026-11-10T08:00:00Z' }, { event_type: 'clock_out', event_at: '2026-11-10T15:00:00Z' },
   ]);
-});
-
-test('monthSalesForecast: 그 달의 요일 수 × 요일별 평균 매출', () => {
-  const byDow = [0, 1, 2, 3, 4, 5, 6].map((dow) => ({ dow, sales: (dow + 1) * 100000 }));
-  // 2026-12 (12/1 화요일, 31일): 화·수·목 5번, 나머지 4번
-  // 일(10만)·월(20만)·금(60만)·토(70만) ×4 = 640만, 화(30만)·수(40만)·목(50만) ×5 = 600만
-  assert.equal(monthSalesForecast(byDow, 2026, 11), 12400000);
 });
 
 test('groupRecs: 이어진 시간은 한 구간으로, 같은 구간·같은 조정은 요일을 묶는다', () => {

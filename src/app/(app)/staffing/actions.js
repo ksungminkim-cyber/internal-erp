@@ -19,8 +19,9 @@ async function fetchAll(build) {
 /**
  * 인력 배치 진단용 원자료 — 본사(임원·super_admin 포함) 전용.
  * 분석 기간: 지난 일요일까지 온전한 N주(KST). 시급이 포함되므로 본사 외에는 내려주지 않는다.
- * 반환: { dates, demand: [[dateKey, hour, sales, orders, items]], shifts, wages, premiumExempt, rules, periodFrom, periodTo }
+ * 반환: { dates, demand: [[dateKey, hour, sales, orders, items]], salesDaily: [[dateKey, 매출]], shifts, wages, premiumExempt, rules, periodFrom, periodTo }
  *  - demand 는 서버에서 KST 로 집계 (바 테이블은 열린 시각~결제 시각에 분산)
+ *  - salesDaily 는 분석 기간 시작 ~ 오늘의 일 매출 (월 마감과 같은 sales_daily) — 요일 평균과 이번 달 매출 전망용
  *  - shifts 는 분석 기간 시작 ~ 다음 달 말 (예상 인건비 계산용). 주휴·야간 계산은 화면(KST 브라우저)에서 한다.
  */
 export async function getStaffingData({ workplaceId, weeks = 8 }) {
@@ -41,7 +42,7 @@ export async function getStaffingData({ workplaceId, weeks = 8 }) {
   const periodTo = new Date(lastSun + DAY - KST).toISOString();
   const nextMonthEnd = new Date(Date.UTC(nowK.getUTCFullYear(), nowK.getUTCMonth() + 2, 1) - KST).toISOString();
 
-  const [orders, shifts, { data: wp }] = await Promise.all([
+  const [orders, shifts, { data: wp }, { data: salesRows }] = await Promise.all([
     fetchAll(() => svc.from('pos_orders')
       .select('created_at_pos, completed_at, charge_total, pos_order_items(quantity)', { count: 'exact' })
       .eq('workplace_id', workplaceId).eq('order_state', 'COMPLETED')
@@ -50,6 +51,7 @@ export async function getStaffingData({ workplaceId, weeks = 8 }) {
       .select('user_id, start_at, end_at, status', { count: 'exact' })
       .eq('workplace_id', workplaceId).gte('start_at', periodFrom).lt('start_at', nextMonthEnd).order('start_at')),
     svc.from('workplaces').select('name, labor_premium_exempt').eq('id', workplaceId).maybeSingle(),
+    svc.from('sales_daily').select('sales_date, total_amount').eq('workplace_id', workplaceId).gte('sales_date', dates[0]).order('sales_date'),
   ]);
 
   const userIds = [...new Set(shifts.map((s) => s.user_id).filter(Boolean))];
@@ -70,6 +72,7 @@ export async function getStaffingData({ workplaceId, weeks = 8 }) {
     dates, periodFrom, periodTo,
     orderCount: orders.length,
     demand: [...demand.entries()].map(([k, v]) => { const [d, h] = k.split('|'); return [d, Number(h), Math.round(v.sales), Math.round(v.orders * 100) / 100, Math.round(v.items * 100) / 100]; }),
+    salesDaily: (salesRows ?? []).map((r) => [r.sales_date, Number(r.total_amount) || 0]),
     shifts,
     wages: Object.fromEntries((profs ?? []).map((p) => [p.user_id, Number(p.hourly_wage) || 0])),
   };

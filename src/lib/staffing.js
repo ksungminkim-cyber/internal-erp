@@ -101,15 +101,6 @@ export function shiftsToLogs(shifts) {
     .flatMap((s) => [{ event_type: 'clock_in', event_at: s.start_at }, { event_type: 'clock_out', event_at: s.end_at }]);
 }
 
-/** 그 달의 예상 매출 = 요일 수 × 요일별 하루 평균 매출. month0: 0 = 1월 */
-export function monthSalesForecast(byDow, year, month0) {
-  const avg = Object.fromEntries((byDow ?? []).map((d) => [d.dow, Number(d.sales) || 0]));
-  const days = new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
-  let total = 0;
-  for (let d = 1; d <= days; d++) total += avg[new Date(Date.UTC(year, month0, d)).getUTCDay()] ?? 0;
-  return Math.round(total);
-}
-
 /**
  * 진단 본체.
  * @param {{ demand: Map, staff: Map, dates: string[], rules?: object, loadFactor?: number }} p

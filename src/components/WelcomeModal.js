@@ -108,7 +108,15 @@ export default function WelcomeModal() {
     }
   }
 
-  if (!open || !loaded) return null;
+  // 떠 있는 동안 body 에 표시해 둔다 — 인건비 경고(LaborAlert)가 겹쳐 뜨지 않고 이 창이 닫히길 기다린다
+  const showing = open && loaded;
+  useEffect(() => {
+    if (!showing) return undefined;
+    document.body.dataset.welcomeOpen = '1';
+    return () => { delete document.body.dataset.welcomeOpen; };
+  }, [showing]);
+
+  if (!showing) return null;
 
   // 표시할 단계 목록
   const steps = [];
