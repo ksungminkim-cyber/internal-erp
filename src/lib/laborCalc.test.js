@@ -120,3 +120,30 @@ test('calcLaborBreakdown: 지난달에 출근해 이 달 새벽에 퇴근한 기
   const { breakdown } = calcLaborBreakdown(logs, [{ user_id: 'a', name: '가', hourly_wage: WAGE }], { period: NOV });
   assert.deepEqual(breakdown, []);
 });
+
+// ── 월에 걸친 주의 주 40시간 초과 연장 ─────────────────────────────────
+// 2026-09-28 은 월요일 → 9/28(월)~10/4(일) 주가 9월과 10월에 걸친다
+const SEP = { start: new Date(2026, 8, 1).toISOString(), end: new Date(2026, 9, 1).toISOString() };
+const OCT = { start: new Date(2026, 9, 1).toISOString(), end: new Date(2026, 10, 1).toISOString() };
+
+test('걸친 주의 주 40시간 초과분은 주가 끝나는 달에 주 전체로 계산: 9/28~10/3 8h×6 → 9월 0, 10월 8h', () => {
+  const logs = [...days(9, [28, 29, 30], 9, 17), ...days(10, [1, 2, 3], 9, 17)];
+  assert.equal(calcLabor(logs, WAGE).overtimeMinutes, 480);
+  assert.equal(calcLabor(logs, WAGE, { period: SEP }).overtimeMinutes, 0);
+  assert.equal(calcLabor(logs, WAGE, { period: OCT }).overtimeMinutes, 480);
+});
+
+test('일 8시간 초과분은 그 날이 든 달에, 주 초과분 중 나머지만 주가 끝나는 달에 (두 번 세지 않는다)', () => {
+  // 9/28 10h + 9/29·30 8h + 10/1·2·3 8h = 50h → 연장 10h = 일 초과 2h(9월) + 나머지 8h(10월)
+  const logs = [...work(9, 28, 9, 19), ...days(9, [29, 30], 9, 17), ...days(10, [1, 2, 3], 9, 17)];
+  assert.equal(calcLabor(logs, WAGE).overtimeMinutes, 600);
+  assert.equal(calcLabor(logs, WAGE, { period: SEP }).overtimeMinutes, 120);
+  assert.equal(calcLabor(logs, WAGE, { period: OCT }).overtimeMinutes, 480);
+});
+
+test('달 안에서 6일 일해 40시간을 넘겨도, 그 주가 다음 달에 끝나면 주 초과분은 다음 달에 한 번만', () => {
+  // 11/30(월) 8h + 12/1~5 8h×5 = 48h. 11월 연장 0, 12월 8h
+  const logs = [...work(11, 30, 9, 17), ...days(12, [1, 2, 3, 4, 5], 9, 17)];
+  assert.equal(calcLabor(logs, WAGE, { period: NOV }).overtimeMinutes, 0);
+  assert.equal(calcLabor(logs, WAGE, { period: DEC }).overtimeMinutes, 480);
+});

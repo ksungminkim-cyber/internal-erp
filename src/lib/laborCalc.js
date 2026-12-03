@@ -6,7 +6,8 @@
 //   · 소정근로 = 실근로 − 연장근로. 개근은 시프트가 있는 날의 출근 기록으로 판정
 // - 주 단위는 월요일 시작. 월 경계에 걸친 주의 주휴는 그 주가 끝나는(일요일이 든) 달에,
 //   지난달 날짜의 근무까지 합친 주 전체로 계산한다 (opts.period 를 준 경우).
-//   기본급·야간·연장은 그 달에 출근한 근무만 센다
+//   기본급·야간, 그리고 연장 중 1일 8시간 초과분은 그 달에 출근한 근무만 센다.
+//   연장 중 1주 40시간 초과분이 그 주의 일 초과분 합보다 크면, 그 차이는 주휴처럼 주가 끝나는 달에 주 전체로 계산한다
 
 const NIGHT_START_HOUR = 22;
 const NIGHT_END_HOUR = 6;
@@ -58,7 +59,6 @@ export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true, peri
   let baseMins = 0;
   let nightMins = 0;
   const dailyMins = {}; // 'YYYY-MM-DD' → 분 (이 기간에 출근한 근무)
-  const weeklyMins = {}; // 주 시작일 → 분 (이 기간에 출근한 근무)
   const wholeDailyMins = {}; // 주휴 판정용 — 기간 앞의 날짜까지 포함
   const wholeWeeklyMins = {};
 
@@ -68,31 +68,31 @@ export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true, peri
     const wKey = weekKey(s.clockIn);
     wholeDailyMins[dKey] = (wholeDailyMins[dKey] ?? 0) + mins;
     wholeWeeklyMins[wKey] = (wholeWeeklyMins[wKey] ?? 0) + mins;
-    if (!inPeriod(s.clockIn)) continue; // 기본급·야간·연장은 이 기간에 출근한 근무만
+    if (!inPeriod(s.clockIn)) continue; // 기본급·야간·일 연장은 이 기간에 출근한 근무만
     baseMins += mins;
     nightMins += nightMinutesIn(s.start, s.end);
 
     dailyMins[dKey] = (dailyMins[dKey] ?? 0) + mins;
-    weeklyMins[wKey] = (weeklyMins[wKey] ?? 0) + mins;
   }
 
   // 연장: 주별로 (일 8h 초과분 합계) vs (주 40h 초과분) 중 큰 쪽 — 같은 시간을 두 번 세지 않음
-  const weekOvertime = (daily, weekly) => {
-    const dailyOtByWeek = {};
-    for (const [day, m] of Object.entries(daily)) {
-      const wKey = weekKey(new Date(`${day}T00:00:00`));
-      dailyOtByWeek[wKey] = (dailyOtByWeek[wKey] ?? 0) + Math.max(0, m - OVERTIME_DAILY_MINUTES);
-    }
-    return (wKey) => Math.max(dailyOtByWeek[wKey] ?? 0, (weekly[wKey] ?? 0) - WEEKLY_FULLTIME_CAP_MINUTES, 0);
-  };
+  // 일 초과분은 그 날이 든 달에, 주 40h 초과가 그보다 크면 그 차이는 주가 끝나는 달에 (걸친 주도 어느 달엔가 한 번은 잡히도록)
+  const dailyOt = (m) => Math.max(0, m - OVERTIME_DAILY_MINUTES);
+  const wholeDailyOtByWeek = {};
+  for (const [day, m] of Object.entries(wholeDailyMins)) {
+    const wKey = weekKey(new Date(`${day}T00:00:00`));
+    wholeDailyOtByWeek[wKey] = (wholeDailyOtByWeek[wKey] ?? 0) + dailyOt(m);
+  }
+  const wholeOt = (wKey) => Math.max(wholeDailyOtByWeek[wKey] ?? 0, (wholeWeeklyMins[wKey] ?? 0) - WEEKLY_FULLTIME_CAP_MINUTES, 0);
 
   let overtimeMins = 0;
-  const paidOt = weekOvertime(dailyMins, weeklyMins);
-  for (const wKey of Object.keys(weeklyMins)) overtimeMins += paidOt(wKey);
+  for (const m of Object.values(dailyMins)) overtimeMins += dailyOt(m);
+  for (const wKey of Object.keys(wholeWeeklyMins)) {
+    if (weekEndsInPeriod(wKey)) overtimeMins += wholeOt(wKey) - (wholeDailyOtByWeek[wKey] ?? 0);
+  }
 
   // 주휴: 이 기간에 끝나는 주마다, 주 전체의 소정근로(실근로 − 연장)가 15h 이상 + 개근이면 (소정근로 / 40) × 8h, 40h 상한
   let weeklyRestMins = 0;
-  const wholeOt = weekOvertime(wholeDailyMins, wholeWeeklyMins);
   for (const [wKey, m] of Object.entries(wholeWeeklyMins)) {
     if (!weekEndsInPeriod(wKey)) continue;
     const regularMins = Math.min(m - wholeOt(wKey), WEEKLY_FULLTIME_CAP_MINUTES);
