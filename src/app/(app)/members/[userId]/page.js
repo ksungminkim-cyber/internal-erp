@@ -4,7 +4,7 @@ import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import MemberStatsClient from './MemberStatsClient';
-import { sliceSessionLogs } from '@/lib/laborCalc';
+import { sliceSessionLogs, laborLeadStartISO } from '@/lib/laborCalc';
 
 function getServiceClient() {
   return createServiceClient(
@@ -81,7 +81,9 @@ export default async function MemberStatsPage({ params, searchParams }) {
   const monthEnd = new Date(`${nextY}-${pad(nextM)}-01T00:00:00+09:00`);
   // 월 경계를 넘는 야간 세션까지 잡기 위해 앞뒤 하루씩 넓게 조회 후 출근 시각 기준으로 잘라냄
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const logsFrom = new Date(monthStart.getTime() - DAY_MS).toISOString();
+  // 월초에 걸친 주의 주휴를 주 전체로 계산하도록 월 시작 6일 전부터 가져온다 (월 마감과 같은 기준)
+  const leadISO = laborLeadStartISO(monthStart.toISOString());
+  const logsFrom = new Date(new Date(leadISO).getTime() - DAY_MS).toISOString();
   const logsTo = new Date(monthEnd.getTime() + DAY_MS).toISOString();
 
   // 쿠키 workplace 우선, 없으면 전 사업장
@@ -104,7 +106,7 @@ export default async function MemberStatsPage({ params, searchParams }) {
       .select('start_at, end_at, status, workplace_id, workplaces(name)')
       .eq('user_id', userId)
       .neq('status', 'cancelled')
-      .gte('start_at', monthStart.toISOString())
+      .gte('start_at', leadISO)
       .lt('start_at', monthEnd.toISOString())
       .order('start_at'),
     svc
@@ -129,7 +131,10 @@ export default async function MemberStatsPage({ params, searchParams }) {
       year={year}
       month={month}
       logs={sliceSessionLogs(logs, monthStart.toISOString(), monthEnd.toISOString())}
-      shifts={shifts ?? []}
+      shifts={(shifts ?? []).filter((s) => new Date(s.start_at) >= monthStart)}
+      laborLogs={sliceSessionLogs(logs, leadISO, monthEnd.toISOString())}
+      laborShifts={shifts ?? []}
+      laborPeriod={{ start: monthStart.toISOString(), end: monthEnd.toISOString() }}
       premiumExempt={wp?.labor_premium_exempt === true}
       wageHistory={wageHist ?? []}
       memberships={mems ?? []}

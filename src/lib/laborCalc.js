@@ -3,8 +3,10 @@
 // - 연장수당: 1일 8시간 초과분 또는 1주 40시간 초과분(둘 중 큰 쪽, 중복 없음)에 대해 +50% (제50조·제56조①)
 //   · 야간과 연장이 겹치는 시간은 가산이 중복 적용됨 (기본 100% + 야간 50% + 연장 50%)
 // - 주휴수당: 1주 소정근로 15시간 이상 시 (소정근로 / 40) × 8h × 시급, 주 40h 상한 (제55조, 제18조③)
-//   · 소정근로 = 실근로 − 연장근로. 개근 여부는 근태 데이터로 판단할 수 없어 가정함
-// - 주 단위는 월요일 시작. 월 경계에 걸친 주는 해당 월 안의 근무만으로 판정됨
+//   · 소정근로 = 실근로 − 연장근로. 개근은 시프트가 있는 날의 출근 기록으로 판정
+// - 주 단위는 월요일 시작. 월 경계에 걸친 주의 주휴는 그 주가 끝나는(일요일이 든) 달에,
+//   지난달 날짜의 근무까지 합친 주 전체로 계산한다 (opts.period 를 준 경우).
+//   기본급·야간·연장은 그 달에 출근한 근무만 센다
 
 const NIGHT_START_HOUR = 22;
 const NIGHT_END_HOUR = 6;
@@ -23,14 +25,26 @@ export const MIN_HOURLY_WAGE = 10320;
  * @param {Object} [opts]
  * @param {Array}  [opts.shifts]   - 해당 직원의 이 달 시프트 {start_at, status}. 시프트가 있는 날 출근 기록이 없으면 결근 → 그 주 주휴 제외
  * @param {boolean} [opts.premiums=true] - false면 연장·야간 가산 미적용 (5인 미만 사업장)
+ * @param {{start: string, end: string}} [opts.period] - 계산할 달 [start, end). 주면 logs·shifts 에 월 시작 전 6일치(laborLeadStartISO)를
+ *   함께 넘겨야 걸친 주의 주휴가 맞는다. 안 주면 받은 기록 전부를 한 기간으로 본다
  * @returns {Object} 상세 내역
  */
-export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true } = {}) {
+export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true, period = null } = {}) {
   const sessions = parseSessions(logs);
+  const periodStart = period ? new Date(period.start).getTime() : -Infinity;
+  const periodEnd = period ? new Date(period.end).getTime() : Infinity;
+  const inPeriod = (d) => d.getTime() >= periodStart && d.getTime() < periodEnd;
+  // 주휴를 이 기간에 계산할 주인가: 그 주의 일요일이 기간 안
+  const weekEndsInPeriod = (wKey) => {
+    const sunday = new Date(`${wKey}T00:00:00`);
+    sunday.setDate(sunday.getDate() + 6);
+    return inPeriod(sunday);
+  };
 
   // 개근 판정: 취소되지 않은 시프트 날짜에 출근(세션 시작)이 없으면 결근 → 해당 주 주휴 제외
   // 아직 시작하지 않은(미래) 시프트는 결근이 아님 — 진행 중인 달을 조회할 때 남은 시프트가 결근으로 잡히지 않도록
-  const attendedDays = new Set(sessions.map((s) => ymd(s.start)));
+  // 날짜·주는 출근 시각으로 정한다 — 자정 넘어 휴게를 써도 뒤 구간이 다음 날 근무로 넘어가지 않게
+  const attendedDays = new Set(sessions.map((s) => ymd(s.clockIn)));
   const absentWeeks = new Set();
   let absentDays = 0;
   const nowMs = Date.now();
@@ -38,40 +52,50 @@ export function calcLabor(logs, hourlyWage, { shifts = [], premiums = true } = {
     if (!sh?.start_at || sh.status === 'cancelled') continue;
     const d = new Date(sh.start_at);
     if (d.getTime() > nowMs) continue;
-    if (!attendedDays.has(ymd(d))) { absentDays += 1; absentWeeks.add(weekKey(d)); }
+    if (!attendedDays.has(ymd(d))) { if (inPeriod(d)) absentDays += 1; absentWeeks.add(weekKey(d)); }
   }
 
   let baseMins = 0;
   let nightMins = 0;
-  const dailyMins = {}; // 'YYYY-MM-DD' → 분
-  const weeklyMins = {}; // 주 시작일 → 분
+  const dailyMins = {}; // 'YYYY-MM-DD' → 분 (이 기간에 출근한 근무)
+  const weeklyMins = {}; // 주 시작일 → 분 (이 기간에 출근한 근무)
+  const wholeDailyMins = {}; // 주휴 판정용 — 기간 앞의 날짜까지 포함
+  const wholeWeeklyMins = {};
 
   for (const s of sessions) {
     const mins = Math.max(0, Math.floor((s.end - s.start) / 60000));
+    const dKey = ymd(s.clockIn);
+    const wKey = weekKey(s.clockIn);
+    wholeDailyMins[dKey] = (wholeDailyMins[dKey] ?? 0) + mins;
+    wholeWeeklyMins[wKey] = (wholeWeeklyMins[wKey] ?? 0) + mins;
+    if (!inPeriod(s.clockIn)) continue; // 기본급·야간·연장은 이 기간에 출근한 근무만
     baseMins += mins;
     nightMins += nightMinutesIn(s.start, s.end);
 
-    const dKey = ymd(s.start);
     dailyMins[dKey] = (dailyMins[dKey] ?? 0) + mins;
-    const wKey = weekKey(s.start);
     weeklyMins[wKey] = (weeklyMins[wKey] ?? 0) + mins;
   }
 
   // 연장: 주별로 (일 8h 초과분 합계) vs (주 40h 초과분) 중 큰 쪽 — 같은 시간을 두 번 세지 않음
-  const dailyOtByWeek = {};
-  for (const [day, m] of Object.entries(dailyMins)) {
-    const wKey = weekKey(new Date(`${day}T00:00:00`));
-    dailyOtByWeek[wKey] = (dailyOtByWeek[wKey] ?? 0) + Math.max(0, m - OVERTIME_DAILY_MINUTES);
-  }
+  const weekOvertime = (daily, weekly) => {
+    const dailyOtByWeek = {};
+    for (const [day, m] of Object.entries(daily)) {
+      const wKey = weekKey(new Date(`${day}T00:00:00`));
+      dailyOtByWeek[wKey] = (dailyOtByWeek[wKey] ?? 0) + Math.max(0, m - OVERTIME_DAILY_MINUTES);
+    }
+    return (wKey) => Math.max(dailyOtByWeek[wKey] ?? 0, (weekly[wKey] ?? 0) - WEEKLY_FULLTIME_CAP_MINUTES, 0);
+  };
 
   let overtimeMins = 0;
-  let weeklyRestMins = 0;
-  for (const [wKey, m] of Object.entries(weeklyMins)) {
-    const weekOt = Math.max(dailyOtByWeek[wKey] ?? 0, m - WEEKLY_FULLTIME_CAP_MINUTES, 0);
-    overtimeMins += weekOt;
+  const paidOt = weekOvertime(dailyMins, weeklyMins);
+  for (const wKey of Object.keys(weeklyMins)) overtimeMins += paidOt(wKey);
 
-    // 주휴: 소정근로(실근로 − 연장)가 1주 15h 이상 + 개근이면 (소정근로 / 40) × 8h, 40h 상한
-    const regularMins = Math.min(m - weekOt, WEEKLY_FULLTIME_CAP_MINUTES);
+  // 주휴: 이 기간에 끝나는 주마다, 주 전체의 소정근로(실근로 − 연장)가 15h 이상 + 개근이면 (소정근로 / 40) × 8h, 40h 상한
+  let weeklyRestMins = 0;
+  const wholeOt = weekOvertime(wholeDailyMins, wholeWeeklyMins);
+  for (const [wKey, m] of Object.entries(wholeWeeklyMins)) {
+    if (!weekEndsInPeriod(wKey)) continue;
+    const regularMins = Math.min(m - wholeOt(wKey), WEEKLY_FULLTIME_CAP_MINUTES);
     if (regularMins >= WEEKLY_REST_THRESHOLD_MINUTES && !absentWeeks.has(wKey)) {
       weeklyRestMins += Math.round((regularMins / 40) * 8);
     }
@@ -116,7 +140,7 @@ function parseSessions(logs) {
       breakStart = null;
     } else if (l.event_type === 'clock_out' && clockIn) {
       const subs = subtractRanges(clockIn, t, currentBreaks);
-      sessions.push(...subs);
+      sessions.push(...subs.map((seg) => ({ ...seg, clockIn }))); // 어느 달 근무인지는 출근 시각으로 정한다
       clockIn = null;
       currentBreaks = [];
       breakStart = null;
@@ -198,17 +222,18 @@ export function formatMinutes(mins) {
  * 조회 기간 [startISO, endISO) 안에 출근(clock_in)한 세션의 로그만 남긴다.
  * 월 경계를 넘는 야간 근무(31일 22시 출근 → 1일 02시 퇴근)가 출근한 달에
  * 온전히 귀속되도록, 앞뒤로 넓게 조회한 로그를 여기서 잘라낸다.
+ * 여러 직원의 기록이 섞여 있어도 되도록 직원(user_id)별로 판단한다.
  */
 export function sliceSessionLogs(logs, startISO, endISO) {
   const s = new Date(startISO).getTime();
   const e = new Date(endISO).getTime();
-  let keep = false;
+  const keep = new Map();
   return (logs ?? []).filter((l) => {
     if (l.event_type === 'clock_in') {
       const t = new Date(l.event_at).getTime();
-      keep = t >= s && t < e;
+      keep.set(l.user_id, t >= s && t < e);
     }
-    return keep;
+    return keep.get(l.user_id) === true;
   });
 }
 
@@ -216,7 +241,7 @@ export function sliceSessionLogs(logs, startISO, endISO) {
  * 사업장 전체 attendance_logs(시간순) + profiles(user_id, name, hourly_wage)
  * → 직원별 인건비 내역. 월 마감과 월별 리포트가 같은 기준으로 계산하도록 공용화.
  */
-export function calcLaborBreakdown(logs, profiles, { shifts = [], premiums = true } = {}) {
+export function calcLaborBreakdown(logs, profiles, { shifts = [], premiums = true, period = null } = {}) {
   const wageMap = new Map();
   (profiles ?? []).forEach((p) => {
     wageMap.set(p.user_id, { name: p.name, hourly_wage: Number(p.hourly_wage || 0) });
@@ -236,7 +261,9 @@ export function calcLaborBreakdown(logs, profiles, { shifts = [], premiums = tru
   for (const [uid, userLogs] of Object.entries(logsByUser)) {
     const wage = wageMap.get(uid)?.hourly_wage ?? 0;
     const name = wageMap.get(uid)?.name ?? '—';
-    const calc = calcLabor(userLogs, wage, { shifts: shiftsByUser[uid] ?? [], premiums });
+    const calc = calcLabor(userLogs, wage, { shifts: shiftsByUser[uid] ?? [], premiums, period });
+    // 월 시작 전 기록만 있고 이 달에 받을 것이 없는 사람은 목록에서 뺀다
+    if (period && calc.totalLabor === 0 && !userLogs.some((l) => l.event_type === 'clock_in' && new Date(l.event_at) >= new Date(period.start))) continue;
     totalLabor += calc.totalLabor;
     breakdown.push({
       user_id: uid,
@@ -256,4 +283,12 @@ export function calcLaborBreakdown(logs, profiles, { shifts = [], premiums = tru
   }
   breakdown.sort((a, b) => b.labor - a.labor);
   return { breakdown, totalLabor };
+}
+
+/**
+ * 인건비 계산용 조회 시작 시각 — 월 시작보다 6일 앞.
+ * 월초에 걸친 주(월~일)의 주휴를 주 전체로 계산하려면 그 주 월요일부터의 기록이 필요하다.
+ */
+export function laborLeadStartISO(startISO) {
+  return new Date(new Date(startISO).getTime() - 6 * 24 * 60 * 60 * 1000).toISOString();
 }
