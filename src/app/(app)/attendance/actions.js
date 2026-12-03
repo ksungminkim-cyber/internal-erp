@@ -2,6 +2,7 @@
 
 import { createClient as createServerClient } from '@/lib/supabase/server';
 import { createClient } from '@supabase/supabase-js';
+import { kstBusinessDayStartISO } from '@/lib/date';
 
 function getServiceClient() {
   return createClient(
@@ -65,18 +66,15 @@ export async function getTodayAttendance(workplaceId) {
 
   const svc = getServiceClient();
 
-  // 영업일 시작 (자정~새벽 6시는 전일로)
-  const BUSINESS_DAY_START_HOUR = 6;
-  const since = new Date();
-  if (since.getHours() < BUSINESS_DAY_START_HOUR) since.setDate(since.getDate() - 1);
-  since.setHours(BUSINESS_DAY_START_HOUR, 0, 0, 0);
+  // 영업일 시작 (자정~새벽 6시는 전일로). 서버는 UTC라 한국시간으로 계산
+  const sinceISO = kstBusinessDayStartISO();
 
   const [{ data: logs }, { data: board }] = await Promise.all([
     svc
       .from('attendance_logs')
       .select('id, user_id, event_type, event_at, note')
       .eq('workplace_id', workplaceId)
-      .gte('event_at', since.toISOString())
+      .gte('event_at', sinceISO)
       .order('event_at', { ascending: false }),
     svc
       .from('attendance_current_status')

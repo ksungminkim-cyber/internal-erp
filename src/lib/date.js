@@ -36,3 +36,16 @@ export function addDaysKey(key, n) {
   const t = new Date(Date.UTC(y, m - 1, d + n));
   return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
 }
+
+/**
+ * 영업일 시작(한국시간 06:00)의 ISO 시각. 자정~06시는 전날 영업일로 본다 (야간 근무자).
+ * 서버는 UTC라 `new Date().setHours(6)` 로 계산하면 한국시간 15:00이 되어,
+ * 낮 근무자의 출근 기록이 오후에 「오늘」에서 빠졌다 → 시간대와 무관하게 계산.
+ */
+export function kstBusinessDayStartISO(now = new Date(), startHour = 6) {
+  const KST_MS = 9 * 3600000;
+  const kst = new Date(new Date(now).getTime() + KST_MS); // 한국 벽시계를 UTC 필드에 담는다
+  if (kst.getUTCHours() < startHour) kst.setUTCDate(kst.getUTCDate() - 1);
+  kst.setUTCHours(startHour, 0, 0, 0);
+  return new Date(kst.getTime() - KST_MS).toISOString();
+}

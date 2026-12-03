@@ -5,6 +5,7 @@ import { createClient as createServiceClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import AttendanceClient from './AttendanceClient';
+import { kstBusinessDayStartISO } from '@/lib/date';
 
 function getServiceClient() {
   return createServiceClient(
@@ -37,13 +38,8 @@ export default async function AttendancePage() {
     return <AttendanceClient initialLogs={[]} initialBoard={[]} ssrWorkplaceId={null} userId={user.id} />;
   }
 
-  // 영업일 기준 시작 (자정~새벽 6시는 전일로 간주 → 야간 근무자 처리)
-  const BUSINESS_DAY_START_HOUR = 6;
-  const todayStart = new Date();
-  if (todayStart.getHours() < BUSINESS_DAY_START_HOUR) {
-    todayStart.setDate(todayStart.getDate() - 1);
-  }
-  todayStart.setHours(BUSINESS_DAY_START_HOUR, 0, 0, 0);
+  // 영업일 기준 시작 (자정~새벽 6시는 전일로 간주 → 야간 근무자 처리). 서버는 UTC라 한국시간으로 계산
+  const todayStartISO = kstBusinessDayStartISO();
 
   const svc = getServiceClient();
 
@@ -52,7 +48,7 @@ export default async function AttendancePage() {
       .from('attendance_logs')
       .select('id, user_id, event_type, event_at, note')
       .eq('workplace_id', wpId)
-      .gte('event_at', todayStart.toISOString())
+      .gte('event_at', todayStartISO)
       .order('event_at', { ascending: false }),
     svc
       .from('attendance_current_status')
