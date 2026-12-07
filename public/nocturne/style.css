@@ -26,6 +26,8 @@ a { color: inherit; }
 .hero > img { position: absolute; inset: 0; }
 .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(20,25,27,.15) 0%, rgba(20,25,27,.55) 45%, var(--bg) 100%); }
 .hero .wrap { position: relative; z-index: 1; width: 100%; padding-top: 120px; padding-bottom: 28px; }
+.lang { position: absolute; top: 14px; right: 16px; z-index: 2; display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(239,230,214,.35); background: rgba(20,25,27,.55); text-decoration: none; font-size: 14px; font-weight: 600; }
+.lang:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .sub { margin: 0 0 6px; color: var(--accent); font-size: 13px; letter-spacing: .18em; text-transform: uppercase; }
 h1 { margin: 0; font-family: Georgia, "Times New Roman", "Nanum Myeongjo", serif; font-weight: 400; font-size: 52px; line-height: 1.05; letter-spacing: .01em; }
 .lead { margin: 14px 0 0; font-size: 18px; }
