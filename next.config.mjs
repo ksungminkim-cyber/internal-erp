@@ -11,6 +11,10 @@ const nextConfig = {
   images: {
     formats: ['image/avif', 'image/webp'],
   },
+  // 녹턴 공개 랜딩 페이지(광고 도착지) — public/nocturne 의 정적 파일. ERP 레이아웃을 타지 않는다
+  async rewrites() {
+    return [{ source: '/nocturne', destination: '/nocturne/index.html' }];
+  },
 };
 
 export default nextConfig;
