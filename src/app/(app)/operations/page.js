@@ -7,7 +7,7 @@ import PageHeader from '@/components/PageHeader';
 import {
   Calendar, ClipboardCheck, ListTodo, Package, TrendingUp, Megaphone,
   AlertCircle, Sparkles, BookOpen, BarChart3, UserCog, Lock, Users,
-  Target, HelpCircle,
+  Target, HelpCircle, FileSearch,
 } from 'lucide-react';
 
 export default function OperationsMenu() {
@@ -16,6 +16,8 @@ export default function OperationsMenu() {
   const isAdmin = profile?.is_super_admin === true || isHQMember || memberships.some((m) => m.role === 'owner');
   // 월별 리포트: 본사 소속(임원·super_admin 포함)만
   const canViewReports = profile?.is_super_admin === true || profile?.is_executive === true || isHQMember;
+  // 광고 현황: 대표(owner)·임원·super_admin 만 (사이드바와 같은 기준)
+  const isOwner = profile?.is_super_admin === true || profile?.is_executive === true || memberships.some((m) => m.role === 'owner');
   const [stats, setStats] = useState({
     todayShifts: 0,
     handoverUnresolved: 0,
@@ -155,6 +157,8 @@ export default function OperationsMenu() {
             <div className="grid-4 stagger">
               <OpsCard href="/closing" icon={Lock} label="월 마감" desc="손익·인건비·지출" accent="accent" />
               <OpsCard href="/members" icon={UserCog} label="직원 관리" desc="가입·배정·시급" accent="neutral" />
+              <OpsCard href="/audit" icon={FileSearch} label="감사 로그" desc="변경 기록" accent="violet" />
+              {isOwner && <OpsCard href="/ads" icon={Megaphone} label="광고 현황" desc="광고비·잔액" accent="success" />}
             </div>
           </section>
         )}
