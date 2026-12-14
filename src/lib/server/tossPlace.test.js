@@ -1,7 +1,7 @@
 // src/lib/server/tossPlace.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchOrders } from './tossPlace.js';
+import { fetchOrders, fetchCatalogItems } from './tossPlace.js';
 
 const env = { TOSS_PLACE_ACCESS_KEY: 'ak', TOSS_PLACE_SECRET_KEY: 'sk' };
 const ok = (arr, headers = {}) => ({
@@ -108,4 +108,16 @@ test('success 가 배열도 {orders} 도 아니면 throw', async () => {
     fetchOrders({ merchantId: '1', from: new Date(0), to: new Date(1) }, { fetch, env }),
     /응답 형식/
   );
+});
+
+test('카탈로그: 경로·페이지네이션', async () => {
+  const pages = [Array.from({ length: 100 }, (_, i) => ({ id: `a${i}`, title: `t${i}` })), [{ id: 'b0', title: 'x' }]];
+  const calls = [];
+  const fetch = async (url) => { calls.push(new URL(String(url))); return ok(pages[calls.length - 1]); };
+  const list = await fetchCatalogItems({ merchantId: '182323' }, { fetch, env });
+  assert.equal(list.length, 101);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].origin + calls[0].pathname, 'https://open-api.tossplace.com/api-public/openapi/v1/merchants/182323/catalog/items');
+  assert.equal(calls[1].searchParams.get('page'), '2');
+  assert.equal(calls[1].searchParams.get('size'), '100');
 });

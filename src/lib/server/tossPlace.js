@@ -1,5 +1,5 @@
 // src/lib/server/tossPlace.js
-// 토스플레이스 Open API 클라이언트 (서버 전용). 주문 목록 조회만 담당.
+// 토스플레이스 Open API 클라이언트 (서버 전용). 주문 목록·등록 상품(카탈로그) 조회.
 // 문서: https://docs.tossplace.com/reference/open-api/order/order-methods.html
 
 const BASE = 'https://open-api.tossplace.com/api-public/openapi/v1';
@@ -44,18 +44,21 @@ async function getPage(url, headers, { fetch, sleep }) {
  * @param {{ merchantId: string|number, from: Date|string, to: Date|string }} p
  * @param {{ fetch?: typeof fetch, sleep?: (ms:number)=>Promise<void>, env?: Record<string,string> }} [deps]
  */
-export async function fetchOrders({ merchantId, from, to }, deps = {}) {
-  const env = deps.env ?? process.env;
-  const fetchFn = deps.fetch ?? globalThis.fetch;
-  const sleep = deps.sleep ?? defaultSleep;
+function authHeaders(env) {
   if (!env.TOSS_PLACE_ACCESS_KEY || !env.TOSS_PLACE_SECRET_KEY) {
     throw new Error('TOSS_PLACE_ACCESS_KEY / TOSS_PLACE_SECRET_KEY 환경변수가 없습니다');
   }
-  const headers = {
+  return {
     'x-access-key': env.TOSS_PLACE_ACCESS_KEY,
     'x-secret-key': env.TOSS_PLACE_SECRET_KEY,
     'Content-Type': 'application/json',
   };
+}
+
+export async function fetchOrders({ merchantId, from, to }, deps = {}) {
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+  const sleep = deps.sleep ?? defaultSleep;
+  const headers = authHeaders(deps.env ?? process.env);
   const all = [];
   for (let page = 1; ; page++) {
     if (page > MAX_PAGES) throw new Error(`toss api 페이지가 ${MAX_PAGES}을 넘었습니다 (merchant ${merchantId})`);
@@ -64,6 +67,26 @@ export async function fetchOrders({ merchantId, from, to }, deps = {}) {
       page: String(page), size: String(PAGE_SIZE), sortOrder: 'ASC',
     });
     const list = await getPage(`${BASE}/merchants/${merchantId}/order/orders?${qs}`, headers, { fetch: fetchFn, sleep });
+    all.push(...list);
+    if (list.length < PAGE_SIZE) break;
+  }
+  return all;
+}
+
+/**
+ * 매장에 등록된 상품 전체 (판매 이력과 무관). 페이지를 끝까지 돈다.
+ * 상품: { id, title, category: { title }, state, price, ... }
+ * @param {{ merchantId: string|number }} p
+ */
+export async function fetchCatalogItems({ merchantId }, deps = {}) {
+  const fetchFn = deps.fetch ?? globalThis.fetch;
+  const sleep = deps.sleep ?? defaultSleep;
+  const headers = authHeaders(deps.env ?? process.env);
+  const all = [];
+  for (let page = 1; ; page++) {
+    if (page > MAX_PAGES) throw new Error(`toss api 페이지가 ${MAX_PAGES}을 넘었습니다 (merchant ${merchantId})`);
+    const qs = new URLSearchParams({ page: String(page), size: String(PAGE_SIZE) });
+    const list = await getPage(`${BASE}/merchants/${merchantId}/catalog/items?${qs}`, headers, { fetch: fetchFn, sleep });
     all.push(...list);
     if (list.length < PAGE_SIZE) break;
   }
