@@ -39,11 +39,6 @@ async function getPage(url, headers, { fetch, sleep }) {
   throw err;
 }
 
-/**
- * 기간 내 주문 전체 (COMPLETED + CANCELLED, 토스 기본값). 페이지를 끝까지 돈다.
- * @param {{ merchantId: string|number, from: Date|string, to: Date|string }} p
- * @param {{ fetch?: typeof fetch, sleep?: (ms:number)=>Promise<void>, env?: Record<string,string> }} [deps]
- */
 function authHeaders(env) {
   if (!env.TOSS_PLACE_ACCESS_KEY || !env.TOSS_PLACE_SECRET_KEY) {
     throw new Error('TOSS_PLACE_ACCESS_KEY / TOSS_PLACE_SECRET_KEY 환경변수가 없습니다');
@@ -55,6 +50,11 @@ function authHeaders(env) {
   };
 }
 
+/**
+ * 기간 내 주문 전체 (COMPLETED + CANCELLED, 토스 기본값). 페이지를 끝까지 돈다.
+ * @param {{ merchantId: string|number, from: Date|string, to: Date|string }} p
+ * @param {{ fetch?: typeof fetch, sleep?: (ms:number)=>Promise<void>, env?: Record<string,string> }} [deps]
+ */
 export async function fetchOrders({ merchantId, from, to }, deps = {}) {
   const fetchFn = deps.fetch ?? globalThis.fetch;
   const sleep = deps.sleep ?? defaultSleep;
