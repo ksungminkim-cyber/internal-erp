@@ -3,6 +3,7 @@
 import { getServiceClient, getActor } from '@/lib/server/guard';
 import { fetchAdsLive, invalidateAdsLive } from '@/lib/server/adsLive';
 import { runAdOp } from '@/lib/server/adsOps';
+import { karrotRebase } from '@/lib/adsInsights';
 
 // 대표 전용: 어느 매장이든 role='owner' 이거나 super_admin / 임원. 본사 일반 직원·매니저는 제외.
 async function isOwner(svc, userId) {
@@ -50,6 +51,30 @@ export async function runAdAction({ ch, kind, label, args }) {
   let ok = true, result;
   try { result = await runAdOp(kind, args || {}); invalidateAdsLive(); } catch (e) { ok = false; result = e.message; }
   await svc.from('ad_actions').insert({ user_id: user.id, ch, kind, label, args: args || {}, ok, result }).then(() => {}, () => {});
+  return ok ? { ok: true, result } : { ok: false, error: result };
+}
+
+// 당근 충전 후 잔액 입력 (대표 전용): 당근은 잔액 조회 API가 없어, 광고 화면에서 본 실제 잔액을 넣으면 그 값을 기준으로 다시 추정한다
+export async function setKarrotBalance({ balance }) {
+  const user = await getActor();
+  if (!user) return { ok: false, error: '로그인이 필요합니다.' };
+  const svc = getServiceClient();
+  if (!(await isOwner(svc, user.id))) return { ok: false, error: '권한이 없습니다.', forbidden: true };
+  const real = Number(balance);
+  if (!Number.isInteger(real) || real < 0 || real > 100000000) return { ok: false, error: '잔액을 원 단위 숫자로 넣어 주세요.' };
+  let live;
+  try { live = await fetchAdsLive({ force: true }); } catch (e) { return { ok: false, error: e.message }; }
+  if (!live.karrot) return { ok: false, error: `당근 오늘 지출을 읽지 못했습니다: ${live.errors?.karrot || '알 수 없음'}` };
+  const { data: row, error } = await svc.from('ad_dashboard').select('data').eq('id', 'nocturne').maybeSingle();
+  if (error || !row?.data) return { ok: false, error: error?.message || '마감 데이터가 없습니다.' };
+  const D = row.data;
+  const kf = (D.funding || []).find((x) => x.ch === 'karrot');
+  if (!kf) return { ok: false, error: '당근 잔액 항목이 없습니다.' };
+  const { base, asOf } = karrotRebase(real, live.karrot.cost, live.d);
+  Object.assign(kf, { base, asOf, balance: base, checked: live.d, daysLeft: kf.avg > 0 ? +(base / kf.avg).toFixed(1) : null });
+  const { error: e2 } = await svc.from('ad_dashboard').update({ data: D, updated_at: new Date().toISOString() }).eq('id', 'nocturne');
+  const ok = !e2, result = ok ? `당근 잔액을 ${real.toLocaleString('ko-KR')}원으로 맞췄습니다.` : e2.message;
+  await svc.from('ad_actions').insert({ user_id: user.id, ch: '당근', kind: 'karrot.balance', label: '충전 후 잔액 입력', args: { balance: real }, ok, result }).then(() => {}, () => {});
   return ok ? { ok: true, result } : { ok: false, error: result };
 }
 

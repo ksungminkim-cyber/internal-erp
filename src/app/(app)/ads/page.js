@@ -7,7 +7,7 @@ import PageHeader from '@/components/PageHeader';
 import { formatCurrency } from '@/lib/format';
 import { ymd } from '@/lib/date';
 import { ChevronLeft, ChevronDown, Shield, BarChart3, AlertTriangle, RefreshCw, FlaskConical, ExternalLink, Check } from 'lucide-react';
-import { runAdAction } from './actions';
+import { runAdAction, setKarrotBalance } from './actions';
 import { buildInsights, bucketize, stats, customRange } from '@/lib/adsInsights';
 import { monthly, dailyCorrelation, changePoints, verdict, BREAK_EVEN } from '@/lib/adsSales';
 import { getAdDashboard, getAdLive, getAdActions, getAdSales } from '@/lib/reads';
@@ -128,6 +128,8 @@ export default function AdsPage() {
   const [runs, setRuns] = useState({}); // 버튼 키 → { busy, ok, msg }
   const [actLog, setActLog] = useState([]);
   const [sales, setSales] = useState({ loading: true }); // 녹턴 POS 일매출 (광고 → 매출)
+  const [kbal, setKbal] = useState(''); // 당근 충전 후 잔액 입력
+  const [kRun, setKRun] = useState({}); // { busy, ok, msg }
 
   const isOwner = profile?.is_super_admin === true || profile?.is_executive === true || memberships.some((m) => m.role === 'owner');
 
@@ -157,6 +159,15 @@ export default function AdsPage() {
     setLive((s) => ({ ...s, loading: true }));
     setTick((t) => t + 1);
     getAdDashboard().then((r) => { if (r.ok) setState({ loading: false, ...r }); });
+  }
+
+  // 당근은 잔액 조회 API가 없다 — 충전한 뒤 광고 화면의 잔액을 넣으면 그 값을 기준으로 다시 추정한다
+  async function saveKarrot(e) {
+    e.preventDefault();
+    setKRun({ busy: true });
+    const res = await setKarrotBalance({ balance: Number(kbal) });
+    setKRun({ busy: false, ok: res.ok, msg: res.ok ? res.result : res.error });
+    if (res.ok) { setKbal(''); refresh(); }
   }
 
   const D = state.data;
@@ -319,6 +330,15 @@ export default function AdsPage() {
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>해석 <span className="text-muted" style={{ fontWeight: 400, fontSize: 11 }}>· {periodLabel}를 평소(직전 {base.length}일 평균)와 비교. 줄을 누르면 뜻·A/B 테스트</span></div>
           {fs.length === 0 ? <div className="text-muted" style={{ fontSize: 13 }}>특이사항 없음</div> : <div className="stack stack-2">{fs.map((f) => <InsightRow key={fkey(f)} f={f} runs={runs} onRun={runOp} />)}</div>}
         </div>
+        {c.k === 'karrot' && (
+          <form onSubmit={saveKarrot} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12 }}>
+            <span style={{ fontWeight: 700, fontSize: 13 }}>충전 후 잔액 입력</span>
+            <input className="input num" inputMode="numeric" aria-label="당근 광고캐시 잔액" placeholder="광고캐시 (원)" value={kbal} onChange={(e) => setKbal(e.target.value.replace(/\D/g, ''))} style={{ width: 140, padding: '5px 8px', fontSize: 12 }} />
+            <button type="submit" className="btn btn-primary" disabled={!kbal || kRun.busy} style={{ fontSize: 12, padding: '4px 10px' }}>{kRun.busy ? '적용 중…' : '잔액 맞추기'}</button>
+            {kRun.msg && !kRun.busy && <span style={{ color: kRun.ok ? '#15803d' : 'var(--danger)' }}>{kRun.msg}</span>}
+            <span className="text-muted" style={{ flexBasis: '100%', fontSize: 11 }}>당근은 잔액을 자동으로 읽을 수 없습니다. 충전한 뒤 당근 광고 화면의 광고캐시 금액을 넣으면 바로 반영됩니다.</span>
+          </form>
+        )}
         {(f.note || cm.length > 0) && (
           <div style={{ fontSize: 12 }} className="text-secondary">
             {f.note && <div>잔액 메모: {f.note} <span className="text-muted">({md(f.checked)})</span></div>}
