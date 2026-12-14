@@ -1,7 +1,7 @@
 // src/lib/adsInsights.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stats, bucketize, buildInsights, prepaidBalance, spendPace, paceWithHint, customRange, applyAdStatus, refreshSpendAlerts } from './adsInsights.js';
+import { stats, bucketize, buildInsights, prepaidBalance, karrotRebase, spendPace, paceWithHint, customRange, applyAdStatus, refreshSpendAlerts } from './adsInsights.js';
 
 const day = (d, ch, cost, imp, inn, extra = {}) => ({ d, [ch]: { cost, imp, in: inn, c: [], ...extra } });
 const seq = (from, n, f) => Array.from({ length: n }, (_, i) => { const t = new Date(from + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + i); return f(t.toISOString().slice(0, 10), i); });
@@ -66,6 +66,16 @@ test('prepaidBalance: 기준일 뒤 지출만 빼고 0 아래로 내려가지 �
   assert.equal(prepaidBalance(60000, '2026-11-12', days, 'karrot'), 46000);
   assert.equal(prepaidBalance(60000, '2026-11-15', days, 'karrot'), 60000);
   assert.equal(prepaidBalance(5000, '2026-11-12', days, 'karrot'), 0);
+});
+
+test('karrotRebase: 충전 후 넣은 잔액을 어제 끝 기준값으로 — 오늘 쓴 금액은 마감 때 한 번만 빠진다', () => {
+  const r = karrotRebase(157040, 7453, '2026-12-14');
+  assert.deepEqual(r, { base: 164493, asOf: '2026-12-13' });
+  // 어제(12/13) 지출은 넣은 잔액에 이미 반영돼 있으니 빼지 않고, 오늘(12/14) 하루치만 뺀다
+  const days = [{ d: '2026-12-13', karrot: { cost: 20344 } }, { d: '2026-12-14', karrot: { cost: 19000 } }];
+  assert.equal(prepaidBalance(r.base, r.asOf, days.slice(0, 1), 'karrot'), 164493);
+  assert.equal(prepaidBalance(r.base, r.asOf, days, 'karrot'), 145493);
+  assert.deepEqual(karrotRebase(50000, 0, '2027-01-01'), { base: 50000, asOf: '2026-12-31' });
 });
 
 test('spendPace: 최근 7일 중 지출한 날의 중앙값 — 0원인 날과 중간에 끊긴 날에 흔들리지 않는다', () => {

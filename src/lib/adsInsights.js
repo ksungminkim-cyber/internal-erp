@@ -175,6 +175,13 @@ export function prepaidBalance(base, asOf, days, ch) {
   return Math.max(0, base - days.reduce((a, x) => a + (x.d > asOf && x[ch] ? x[ch].cost || 0 : 0), 0));
 }
 
+// 당근 충전 후 잔액 입력: 지금 잔액(real)을 어제 끝 기준값으로 바꾼다. 마감은 기준일 뒤 날짜의 지출을 통째로 빼므로 오늘 이미 쓴 금액(todayCost)을 다시 더해 둔다
+export function karrotRebase(real, todayCost, today) {
+  const t = new Date(today + 'T00:00:00Z');
+  t.setUTCDate(t.getUTCDate() - 1);
+  return { base: real + todayCost, asOf: t.toISOString().slice(0, 10) };
+}
+
 // 하루 지출 속도: 최근 n일 중 지출이 있었던 날의 중앙값. 0원인 날(잔액 소진·중지)과 중간에 끊긴 날에 덜 흔들린다 (「며칠 남음」 계산용)
 export function spendPace(days, ch, n = 7) {
   const v = days.slice(-n).map((x) => (x[ch] && x[ch].cost) || 0).filter((c) => c > 0).sort((a, b) => a - b);
