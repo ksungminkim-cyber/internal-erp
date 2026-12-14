@@ -228,10 +228,10 @@ export default function AdsPage() {
     if (g <= 1) return [/제한|제약/.test(a.status) ? 'lim' : 'on', /제한|제약/.test(a.status) ? '예산 제약' : '운영 중'];
     return ['off', `${g}일째 0원`];
   };
-  // 채널 잔액: 네이버는 실시간 비즈머니, 당근은 확인한 잔액에서 이후 지출(마감분 + 오늘)을 뺀 추정, 나머지는 마감 때 읽은 값
+  // 채널 잔액: 네이버(비즈머니)·구글(선불 잔액)은 실시간, 당근은 확인한 잔액에서 이후 지출(마감분 + 오늘)을 뺀 추정, 나머지는 마감 때 읽은 값
   const funding = (k) => {
     const f = (D.funding || []).find((x) => x.ch === k) || {};
-    const liveBal = k === 'naver' && L && L.naver && L.naver.bal !== null && L.naver.bal !== undefined ? L.naver.bal : null;
+    const liveBal = (k === 'naver' || k === 'google') && L && L[k] && L[k].bal !== null && L[k].bal !== undefined ? L[k].bal : null;
     const est = k === 'karrot' && !!f.asOf;
     const todayCost = est && L && L.karrot && L.d > D.closed ? L.karrot.cost : 0;
     const bal = liveBal ?? (f.balance !== null && f.balance !== undefined ? Math.max(0, f.balance - todayCost) : null);
@@ -446,7 +446,7 @@ export default function AdsPage() {
           {plan.length === 0 ? <div className="text-muted" style={{ fontSize: 13 }}>지금 손볼 일이 없습니다.</div> : <div className="stack stack-2">{plan.map((f, i) => <InsightRow key={fkey(f)} f={f} n={i + 1} runs={runs} onRun={runOp} />)}</div>}
         </section>
 
-        <div className="text-muted" style={{ fontSize: 11 }}>오늘은 네 채널 광고 API 실시간(5분 갱신), 어제 이전은 매일 09:30 마감값. 네이버 잔액은 실시간, 나머지 잔액은 마감 때 읽은 값. 메타는 10/27 개설한 녹턴 광고 계정 기준.</div>
+        <div className="text-muted" style={{ fontSize: 11 }}>오늘은 네 채널 광고 API 실시간(5분 갱신), 어제 이전은 매일 09:30 마감값. 네이버·구글 잔액은 실시간, 당근 잔액은 마지막으로 확인한 값에서 그 뒤 광고비를 뺀 추정(충전하면 다시 넣어야 함). 메타는 10/27 개설한 녹턴 광고 계정 기준.</div>
       </main>
     </>
   );

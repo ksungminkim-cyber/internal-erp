@@ -39,6 +39,13 @@ export async function naver(today) {
   return { cost: Math.round(s.salesAmt || 0), imp: s.impCnt || 0, in: s.clkCnt || 0, bal: biz ? Math.round(biz.bizmoney) : null, ads, c: [{ name: '플레이스#1_녹턴', cost: Math.round(s.salesAmt || 0), imp: s.impCnt || 0, clicks: s.clkCnt || 0 }] };
 }
 
+// 구글 선불 잔액(원): 승인된 계정 예산의 한도 - 집행액. 한도가 없거나 조회 결과가 없으면 null
+export function googlePrepaidBalance(rows) {
+  const b = (rows || []).map((r) => r.accountBudget).find((x) => x && x.adjustedSpendingLimitMicros !== undefined);
+  if (!b) return null;
+  return Math.max(0, Math.round((+b.adjustedSpendingLimitMicros - (+b.amountServedMicros || 0)) / 1e6));
+}
+
 export async function google(today) {
   const raw = process.env.GOOGLE_ADS_SA_JSON;
   if (!raw) throw new Error('구글 서비스 계정 환경변수 없음');
@@ -50,10 +57,14 @@ export async function google(today) {
   const tr = await fetch(sa.token_uri, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${unsigned}.${sig}`, cache: 'no-store' });
   const tj = await tr.json();
   if (!tj.access_token) throw new Error('구글 토큰 발급 실패');
-  const r = await fetch(`https://googleads.googleapis.com/v26/customers/${GOOGLE_CUSTOMER}/googleAds:searchStream`, { method: 'POST', headers: { Authorization: `Bearer ${tj.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: `SELECT campaign.name, metrics.impressions, metrics.clicks, metrics.cost_micros FROM campaign WHERE segments.date = '${today}'` }), cache: 'no-store' });
+  const search = (query) => fetch(`https://googleads.googleapis.com/v26/customers/${GOOGLE_CUSTOMER}/googleAds:searchStream`, { method: 'POST', headers: { Authorization: `Bearer ${tj.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query }), cache: 'no-store' });
+  const [r, budget] = await Promise.all([
+    search(`SELECT campaign.name, metrics.impressions, metrics.clicks, metrics.cost_micros FROM campaign WHERE segments.date = '${today}'`),
+    search(`SELECT account_budget.adjusted_spending_limit_micros, account_budget.amount_served_micros FROM account_budget WHERE account_budget.status = 'APPROVED'`).then((x) => (x.ok ? x.json() : null)).catch(() => null), // 잔액은 실패해도 수치는 보여준다
+  ]);
   const j = await r.json();
   if (!r.ok) throw new Error(`구글 ${r.status}`);
-  const out = { cost: 0, imp: 0, in: 0, c: [] };
+  const out = { cost: 0, imp: 0, in: 0, bal: googlePrepaidBalance((Array.isArray(budget) ? budget : budget ? [budget] : []).flatMap((b) => b.results || [])), c: [] };
   for (const { campaign, metrics } of (Array.isArray(j) ? j : [j]).flatMap((b) => b.results || [])) {
     const imp = +metrics.impressions || 0, clicks = +metrics.clicks || 0, cost = Math.round((+metrics.costMicros || 0) / 1e6);
     if (!imp && !cost) continue; // 오늘 노출이 없는 캠페인(일시중지 등)은 표에서 뺀다
