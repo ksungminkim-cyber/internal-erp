@@ -40,7 +40,7 @@ async function fill(maxDays) {
   if (addDays(from, maxDays - 1) < yesterday) from = addDays(yesterday, -(maxDays - 1)); // 너무 오래 비었으면 최근 N일만
   const byD = Object.fromEntries(D.days.map((x) => [x.d, x]));
   const filled = [], errors = {};
-  let naverBal = null;
+  let naverBal = null, googleBal = null;
   for (let d = from; d <= yesterday; d = addDays(d, 1)) {
     const [n, g, m, k] = await Promise.all([
       naver(d).catch((e) => { errors[`naver ${d}`] = e.message; return null; }),
@@ -49,6 +49,7 @@ async function fill(maxDays) {
       karrot(d).catch((e) => { errors[`karrot ${d}`] = e.message; return null; }),
     ]);
     if (n && n.bal !== null && n.bal !== undefined) naverBal = n.bal;
+    if (g && g.bal !== null && g.bal !== undefined) googleBal = g.bal;
     const strip = (v) => v ? { cost: v.cost, imp: v.imp, in: v.in, c: v.c || [] } : null; // 실시간 전용 필드(bal, ads)는 뺀다
     byD[d] = { d, naver: strip(n), google: strip(g), meta: strip(m), karrot: strip(k), auto: true };
     filled.push(d);
@@ -78,6 +79,11 @@ async function fill(maxDays) {
   if (naverBal !== null) {
     const f = (D.funding || []).find((x) => x.ch === 'naver');
     if (f) { const avg = spendPace(days, 'naver'); f.balance = naverBal; f.avg = Math.round(avg); f.daysLeft = avg > 0 ? +(naverBal / avg).toFixed(1) : null; f.checked = kst(new Date()); f.note = naverBal <= 0 ? '잔액 소진으로 잠김' : ''; }
+  }
+  // 구글 선불 잔액 (실시간 값)
+  if (googleBal !== null) {
+    const f = (D.funding || []).find((x) => x.ch === 'google');
+    if (f) { const avg = spendPace(days, 'google'); f.balance = googleBal; f.avg = Math.round(avg); f.daysLeft = avg > 0 ? +(googleBal / avg).toFixed(1) : null; f.checked = kst(new Date()); f.note = googleBal <= 0 ? '잔액 소진' : ''; }
   }
   // 당근 잔액 (조회 API 없음): 확인한 잔액(base, asOf 끝 기준)에서 그 뒤 지출을 뺀 추정. 충전하면 base·asOf 를 다시 넣어야 한다
   const kf = (D.funding || []).find((x) => x.ch === 'karrot');
